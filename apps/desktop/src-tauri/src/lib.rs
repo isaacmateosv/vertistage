@@ -84,6 +84,8 @@ pub fn run() -> ExitCode {
             system::read_licenses,
             system::install_resolver,
             system::import_model,
+            system::model_catalog,
+            system::download_model,
             system::reveal_path,
             system::open_link,
             system::check_updates,

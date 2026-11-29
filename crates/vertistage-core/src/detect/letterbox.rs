@@ -4,7 +4,7 @@
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 
-use super::{BBox, DetectError};
+use super::{BBox, DetectError, ModelFamily};
 use crate::frame::{Frame, PixelFormat};
 use crate::geometry::{PixelRect, Size};
 
@@ -58,6 +58,7 @@ pub struct Preprocessor {
     resizer: Resizer,
     scratch: Vec<u8>,
     tensor: Vec<f32>,
+    family: ModelFamily,
 }
 
 impl std::fmt::Debug for Preprocessor {
@@ -75,15 +76,22 @@ impl Default for Preprocessor {
 }
 
 impl Preprocessor {
+    /// Preprocessing for Ultralytics-style YOLO models.
     pub fn new() -> Self {
+        Self::for_family(ModelFamily::Yolo)
+    }
+
+    pub fn for_family(family: ModelFamily) -> Self {
         Self {
             resizer: Resizer::new(),
             scratch: Vec::new(),
             tensor: Vec::new(),
+            family,
         }
     }
 
-    /// Letterboxes `roi` of `frame` into a `[1, 3, input, input]` RGB tensor scaled to `0..=1`.
+    /// Letterboxes `roi` of `frame` into a `[1, 3, input, input]` tensor in the model family's
+    /// convention: RGB scaled to `0..=1` (YOLO) or BGR in `0..=255` (YOLOX).
     pub fn run(
         &mut self,
         frame: &Frame,
@@ -127,17 +135,25 @@ impl Preprocessor {
 
         let side = letterbox.input as usize;
         let plane = side * side;
+        let (divisor, pad) = match self.family {
+            ModelFamily::Yolo => (255.0, PAD_VALUE),
+            ModelFamily::Yolox => (1.0, 114.0),
+        };
         self.tensor.clear();
-        self.tensor.resize(3 * plane, PAD_VALUE);
+        self.tensor.resize(3 * plane, pad);
         let (ro, go, bo) = format.rgb_offsets();
+        let (first, third) = match self.family {
+            ModelFamily::Yolo => (ro, bo),
+            ModelFamily::Yolox => (bo, ro),
+        };
         let (pad_x, pad_y) = (letterbox.pad_x as usize, letterbox.pad_y as usize);
         for (y, row) in self.scratch.chunks_exact(w as usize * bpp).enumerate() {
             let base = (y + pad_y) * side + pad_x;
             for (x, pixel) in row.chunks_exact(bpp).enumerate() {
                 let i = base + x;
-                self.tensor[i] = f32::from(pixel[ro]) / 255.0;
-                self.tensor[plane + i] = f32::from(pixel[go]) / 255.0;
-                self.tensor[2 * plane + i] = f32::from(pixel[bo]) / 255.0;
+                self.tensor[i] = f32::from(pixel[first]) / divisor;
+                self.tensor[plane + i] = f32::from(pixel[go]) / divisor;
+                self.tensor[2 * plane + i] = f32::from(pixel[third]) / divisor;
             }
         }
         Ok((letterbox, &self.tensor))

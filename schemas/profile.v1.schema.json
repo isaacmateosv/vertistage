@@ -124,8 +124,8 @@
           "type": "number"
         },
         "model": {
-          "default": "yolo11n",
-          "description": "Model id from the model manifest (e.g. `yolo11n`) or a path to an `.onnx` file.",
+          "default": "yolox-nano",
+          "description": "Model id from the model manifest (e.g. `yolox-nano`) or a path to an `.onnx` file.",
           "type": "string"
         },
         "nmsIou": {
@@ -644,7 +644,7 @@
         "inputSize": 320,
         "maxDetections": 50,
         "maxHz": 25.0,
-        "model": "yolo11n",
+        "model": "yolox-nano",
         "nmsIou": 0.44999998807907104
       }
     },

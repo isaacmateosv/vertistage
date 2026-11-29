@@ -488,6 +488,15 @@ export interface InstalledModel {
   bytes: number;
 }
 
+/** A model the app can download in one click (`model_catalog`). */
+export interface CatalogModel {
+  id: string;
+  description: string;
+  license: string;
+  bytes: number | null;
+  installed: boolean;
+}
+
 export interface StatusReport {
   ffmpeg: string | null;
   ffmpegBundled: boolean;

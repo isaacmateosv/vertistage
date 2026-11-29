@@ -5,6 +5,7 @@
   import BatchDrawer from "./components/BatchDrawer.svelte";
   import Header from "./components/Header.svelte";
   import ManualModal from "./components/ManualModal.svelte";
+  import ModelDownload from "./components/ModelDownload.svelte";
   import OutputControls from "./components/OutputControls.svelte";
   import OutputPreview from "./components/OutputPreview.svelte";
   import PresetPicker from "./components/PresetPicker.svelte";
@@ -44,6 +45,7 @@
       >
         <SourcePanel />
         <PresetPicker />
+        <ModelDownload compact />
       </aside>
     {/if}
 

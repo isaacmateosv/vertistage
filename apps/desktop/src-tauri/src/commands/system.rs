@@ -239,6 +239,54 @@ pub fn import_model(state: State<'_, AppState>, path: PathBuf) -> CommandResult<
     Ok(state.models()?.import(&path)?)
 }
 
+/// A model that can be downloaded in one click (built-in catalog plus any user manifest).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogModel {
+    pub id: String,
+    pub description: String,
+    pub license: String,
+    pub bytes: Option<u64>,
+    pub installed: bool,
+}
+
+/// Downloadable models and whether each is installed.
+#[tauri::command]
+pub fn model_catalog(state: State<'_, AppState>) -> CommandResult<Vec<CatalogModel>> {
+    let store = state.models()?;
+    let models = store
+        .manifest()
+        .map(|m| m.models.clone())
+        .unwrap_or_default();
+    Ok(models
+        .into_iter()
+        .filter(|m| m.url.is_some())
+        .map(|m| CatalogModel {
+            installed: store.dir().join(&m.file).is_file(),
+            id: m.id,
+            description: m.description,
+            license: m.license,
+            bytes: m.bytes,
+        })
+        .collect())
+}
+
+/// Downloads a catalog model and verifies its SHA-256 before it becomes visible
+/// (`model://progress` events carry `[id, received bytes]`).
+#[tauri::command]
+pub async fn download_model<R: Runtime>(app: AppHandle<R>, id: String) -> CommandResult<PathBuf> {
+    let store = app.state::<AppState>().models()?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CommandResult<PathBuf> {
+        let cancel = AtomicBool::new(false);
+        Ok(store.fetch(&id, &cancel, |bytes| {
+            let _ = handle.emit("model://progress", (&id, bytes));
+        })?)
+    })
+    .await
+    .map_err(|e| CommandError::new(e.to_string()))?
+}
+
 /// Reveals a file or folder in Finder / Explorer.
 #[tauri::command]
 pub fn reveal_path<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> CommandResult<()> {

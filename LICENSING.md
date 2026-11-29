@@ -47,7 +47,7 @@ VertiStage keeps every dependency in a separate, licence-respecting relationship
 | **FFmpeg** | **LGPL** (an LGPL-only build: no GPL or non-free components) | Bundled as **separate programs** (`vertistage-ffmpeg`, `vertistage-ffprobe`) that the app runs; never linked into VertiStage |
 | dav1d, OpenH264, libsrt + Mbed TLS, OpenSSL (Linux), NVENC/AMF headers | BSD-2-Clause, BSD-2-Clause, MPL-2.0 + Apache-2.0, Apache-2.0, MIT | Built into the bundled FFmpeg programs; HTTPS uses the OS's own TLS on macOS and Windows |
 | yt-dlp | Unlicense (public domain) | Downloaded by the user on demand, SHA-256 verified, run as a separate program |
-| Detection models | Their own licences | **Not distributed.** You import models yourself and are responsible for their licence (Ultralytics YOLO weights, for example, are AGPL-3.0) |
+| Detection models | Their own licences | **Not bundled.** The app can download Megvii's YOLOX-Nano / YOLOX-Tiny (Apache-2.0) from the official YOLOX release on request; models you import yourself keep their own licence (Ultralytics YOLO weights, for example, are AGPL-3.0) |
 | Docker worker image | Debian packages (FFmpeg, tini, …) under their own licences | Separate programs alongside `vertistage-cli`; sources are available from Debian |
 
 ### FFmpeg and your LGPL rights

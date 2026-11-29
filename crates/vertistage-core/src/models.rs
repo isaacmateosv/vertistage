@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::detect::{DetectError, Detector, DetectorSettings, FixedFramingDetector};
+use crate::detect::{DetectError, Detector, DetectorSettings, FixedFramingDetector, ModelFamily};
 use crate::net::{self, DownloadError};
 use crate::schema::{self, SchemaError};
 
@@ -18,13 +18,15 @@ use crate::schema::{self, SchemaError};
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// Model id selecting fixed framing (no AI detector).
 pub const FIXED_FRAMING_MODEL: &str = "none";
+/// Built-in model new profiles use; until it is downloaded they fall back to fixed framing.
+pub const DEFAULT_MODEL: &str = "yolox-nano";
 const MAX_MODEL_BYTES: u64 = 512 * 1024 * 1024;
 
 /// One downloadable model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelEntry {
-    /// Id used in profiles (`detector.model`), e.g. `yolo11n`.
+    /// Id used in profiles (`detector.model`), e.g. `yolox-nano`.
     pub id: String,
     /// File name inside the model store.
     pub file: String,
@@ -40,6 +42,12 @@ pub struct ModelEntry {
     pub license: String,
     #[serde(default)]
     pub description: String,
+    /// Pre- and post-processing convention (`yolo` unless stated).
+    #[serde(default)]
+    pub family: ModelFamily,
+    /// Download size in bytes, for progress display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
 }
 
 /// `models-manifest.json`.
@@ -108,6 +116,45 @@ impl ModelManifest {
     pub fn find(&self, id: &str) -> Option<&ModelEntry> {
         self.models.iter().find(|m| m.id == id)
     }
+
+    /// Models VertiStage can download in one click: Megvii's official YOLOX releases
+    /// (Apache-2.0), pinned by SHA-256. User manifests may add more.
+    pub fn builtin() -> Self {
+        const RELEASE: &str =
+            "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0";
+        let entry =
+            |id: &str, file: &str, sha256: &str, bytes: u64, description: &str| ModelEntry {
+                id: id.to_owned(),
+                file: file.to_owned(),
+                sha256: sha256.to_owned(),
+                url: Some(format!("{RELEASE}/{file}")),
+                input_size: 416,
+                precision: String::from("fp32"),
+                license: String::from("Apache-2.0"),
+                description: description.to_owned(),
+                family: ModelFamily::Yolox,
+                bytes: Some(bytes),
+            };
+        Self {
+            schema_version: MANIFEST_SCHEMA_VERSION,
+            models: vec![
+                entry(
+                    DEFAULT_MODEL,
+                    "yolox_nano.onnx",
+                    "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d",
+                    3_659_407,
+                    "YOLOX-Nano by Megvii: 3.7 MB, fast enough for live tracking on any computer.",
+                ),
+                entry(
+                    "yolox-tiny",
+                    "yolox_tiny.onnx",
+                    "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
+                    20_219_662,
+                    "YOLOX-Tiny by Megvii: 20 MB, more accurate; best on Apple Silicon or a GPU.",
+                ),
+            ],
+        }
+    }
 }
 
 /// An installed model.
@@ -131,13 +178,20 @@ impl ModelStore {
         fs::create_dir_all(&dir)?;
         Ok(Self {
             dir,
-            manifest: None,
+            manifest: Some(ModelManifest::builtin()),
         })
     }
 
+    /// Adds a user manifest's models to the built-in ones; an entry with a built-in id
+    /// replaces it.
     #[must_use]
     pub fn with_manifest(mut self, manifest: ModelManifest) -> Self {
-        self.manifest = Some(manifest);
+        let mut merged = self.manifest.take().unwrap_or_else(ModelManifest::builtin);
+        for entry in manifest.models {
+            merged.models.retain(|m| m.id != entry.id);
+            merged.models.push(entry);
+        }
+        self.manifest = Some(merged);
         self
     }
 
@@ -281,15 +335,23 @@ pub fn create_detector(
         }
         Err(err) => return Err(DetectError::RuntimeUnavailable(err.to_string())),
     };
-    onnx_detector(&path, settings)
+    let family = store
+        .manifest()
+        .and_then(|m| m.find(&settings.model))
+        .map_or_else(|| ModelFamily::guess(&path), |entry| entry.family);
+    onnx_detector(&path, settings, family)
 }
 
 #[cfg(feature = "onnx")]
 fn onnx_detector(
     path: &Path,
     settings: &DetectorSettings,
+    family: ModelFamily,
 ) -> Result<Box<dyn Detector>, DetectError> {
-    let options = crate::detect::OnnxOptions::from_settings(settings);
+    let options = crate::detect::OnnxOptions {
+        family,
+        ..crate::detect::OnnxOptions::from_settings(settings)
+    };
     Ok(Box::new(crate::detect::OnnxDetector::load(path, &options)?))
 }
 
@@ -297,6 +359,7 @@ fn onnx_detector(
 fn onnx_detector(
     _path: &Path,
     _settings: &DetectorSettings,
+    _family: ModelFamily,
 ) -> Result<Box<dyn Detector>, DetectError> {
     Err(DetectError::RuntimeUnavailable(String::from(
         "this build has no ONNX Runtime support",
@@ -364,6 +427,40 @@ mod tests {
         assert!(bad("m.onnx", "nothex", "https://e.com/m.onnx").is_err());
         assert!(bad("m.onnx", HASH, "http://e.com/m.onnx").is_err());
         assert!(bad("m.onnx", HASH, "https://e.com/m.onnx").is_ok());
+    }
+
+    #[test]
+    fn builtin_catalog_is_valid_and_merges_with_user_manifests() {
+        let builtin = ModelManifest::builtin();
+        let json = serde_json::to_string(&builtin).unwrap();
+        assert_eq!(ModelManifest::from_json(&json).unwrap(), builtin);
+        assert!(builtin.find(DEFAULT_MODEL).is_some());
+        for m in &builtin.models {
+            assert_eq!(
+                (m.family, m.license.as_str()),
+                (ModelFamily::Yolox, "Apache-2.0")
+            );
+            assert!(
+                m.url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("https://") && u.ends_with(&m.file))
+            );
+        }
+        let mut custom = builtin.models[1].clone();
+        custom.description = String::from("mine");
+        let extra = ModelEntry {
+            id: String::from("extra"),
+            ..custom.clone()
+        };
+        let s = store("catalog").with_manifest(ModelManifest {
+            schema_version: MANIFEST_SCHEMA_VERSION,
+            models: vec![custom, extra],
+        });
+        let manifest = s.manifest().unwrap();
+        assert!(manifest.find(DEFAULT_MODEL).is_some(), "built-ins stay");
+        assert_eq!(manifest.find("yolox-tiny").unwrap().description, "mine");
+        assert!(manifest.find("extra").is_some());
+        let _ = fs::remove_dir_all(s.dir());
     }
 
     #[test]

@@ -147,7 +147,7 @@ pub struct Detection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DetectorSettings {
-    /// Model id from the model manifest (e.g. `yolo11n`) or a path to an `.onnx` file.
+    /// Model id from the model manifest (e.g. `yolox-nano`) or a path to an `.onnx` file.
     pub model: String,
     pub execution_provider: ExecutionProvider,
     /// Square model input size in pixels (320, 480 or 640); fixed-size models override it.
@@ -167,7 +167,7 @@ pub struct DetectorSettings {
 impl Default for DetectorSettings {
     fn default() -> Self {
         Self {
-            model: String::from("yolo11n"),
+            model: String::from(crate::models::DEFAULT_MODEL),
             execution_provider: ExecutionProvider::Auto,
             input_size: 320,
             max_hz: 25.0,
@@ -204,6 +204,35 @@ impl DetectorSettings {
     }
 }
 
+/// Pre- and post-processing convention of an ONNX detection model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelFamily {
+    /// Ultralytics-style YOLO (v8, 11, 26 or end-to-end exports): RGB input scaled to `0..=1`,
+    /// decoded boxes.
+    #[default]
+    Yolo,
+    /// Megvii YOLOX: BGR input in `0..=255`, raw grid outputs `[1, anchors, 5 + classes]`
+    /// (cell offsets, log sizes, objectness, class scores).
+    Yolox,
+}
+
+impl ModelFamily {
+    /// Family guessed from a model file name (`yolox_nano.onnx` is YOLOX), for imported
+    /// models without a manifest entry.
+    pub fn guess(path: &std::path::Path) -> Self {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if stem.starts_with("yolox") {
+            Self::Yolox
+        } else {
+            Self::Yolo
+        }
+    }
+}
+
 /// Errors from model loading and inference.
 #[derive(Debug, Error)]
 pub enum DetectError {
@@ -227,7 +256,7 @@ pub enum DetectError {
 
 /// A person detector. Implementations must be cheap to call repeatedly (they own their buffers).
 pub trait Detector: Send {
-    /// Human-readable backend description, e.g. `yolo11n.onnx (CoreML)`.
+    /// Human-readable backend description, e.g. `yolox_nano.onnx (CoreML)`.
     fn name(&self) -> &str;
 
     /// Detects objects inside `roi` of `frame`. Returned boxes are in canvas pixels.

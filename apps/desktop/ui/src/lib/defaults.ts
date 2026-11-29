@@ -9,7 +9,7 @@ export const DEFAULT_PROFILE: Profile = {
   redZone: { x: 0, y: 0, w: 1, h: 1 },
   aspect: "9:16",
   detector: {
-    model: "yolo11n",
+    model: "yolox-nano",
     executionProvider: "auto",
     inputSize: 320,
     maxHz: 25,

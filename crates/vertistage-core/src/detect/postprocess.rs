@@ -3,7 +3,9 @@
 //! Supported layouts (detected from the output shape):
 //! * `[1, 4 + classes, anchors]` — Ultralytics YOLOv8 / YOLO11 default export,
 //! * `[1, anchors, 4 + classes]` — transposed exports,
-//! * `[1, detections, 6]` — exports with NMS in the graph (`x1, y1, x2, y2, score, class`).
+//! * `[1, detections, 6]` — exports with NMS in the graph (`x1, y1, x2, y2, score, class`),
+//! * `[1, anchors, 5 + classes]` — Megvii YOLOX raw grid outputs (chosen by the model family,
+//!   since the shape alone looks like a transposed YOLO export).
 
 use super::{BBox, DetectError, Detection, DetectorSettings};
 
@@ -13,9 +15,22 @@ const MAX_NMS_CANDIDATES: usize = 1000;
 /// Memory layout of a detector's output tensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputLayout {
-    ChannelsFirst { classes: usize, anchors: usize },
-    ChannelsLast { classes: usize, anchors: usize },
-    EndToEnd { detections: usize },
+    ChannelsFirst {
+        classes: usize,
+        anchors: usize,
+    },
+    ChannelsLast {
+        classes: usize,
+        anchors: usize,
+    },
+    EndToEnd {
+        detections: usize,
+    },
+    /// YOLOX rows for the stride-8, -16 and -32 grids of a square `side` input.
+    Yolox {
+        classes: usize,
+        side: usize,
+    },
 }
 
 /// Number of YOLO anchor points for a square input (strides 8, 16 and 32).
@@ -70,6 +85,25 @@ impl OutputLayout {
         Ok(layout)
     }
 
+    /// The YOLOX layout: `[1, anchors, 5 + classes]` with the anchor count of a `input` square.
+    pub fn yolox(shape: &[i64], input: u32) -> Result<Self, DetectError> {
+        let unsupported = || DetectError::UnsupportedOutput(shape.to_vec());
+        let dims: Vec<usize> = shape
+            .iter()
+            .map(|&d| usize::try_from(d))
+            .collect::<Result<_, _>>()
+            .map_err(|_| unsupported())?;
+        match dims.as_slice() {
+            [1, a, b] | [a, b] if Some(*a) == expected_anchors(input) && *b > 5 => {
+                Ok(Self::Yolox {
+                    classes: b - 5,
+                    side: input as usize,
+                })
+            }
+            _ => Err(unsupported()),
+        }
+    }
+
     /// Number of `f32` values the layout occupies.
     pub fn expected_len(&self) -> usize {
         match *self {
@@ -77,6 +111,9 @@ impl OutputLayout {
                 (4 + classes) * anchors
             }
             Self::EndToEnd { detections } => detections * 6,
+            Self::Yolox { classes, side } => {
+                (5 + classes) * ((side / 8).pow(2) + (side / 16).pow(2) + (side / 32).pow(2))
+            }
         }
     }
 }
@@ -146,6 +183,37 @@ pub fn decode(
                         score,
                         class_id,
                     });
+                }
+            }
+        }
+        OutputLayout::Yolox { classes, side } => {
+            // Rows follow the stride-8, -16 and -32 grids, each row-major. Boxes are cell
+            // offsets and log sizes; objectness and class scores are already sigmoid-activated.
+            let mut rows = output.chunks_exact(5 + classes);
+            for stride in [8usize, 16, 32] {
+                let cells = side / stride;
+                let s = stride as f32;
+                for gy in 0..cells {
+                    for gx in 0..cells {
+                        let Some(row) = rows.next() else { break };
+                        let objectness = row[4];
+                        if let Some((class_id, score)) =
+                            best_class(classes, settings, |c| objectness * row[5 + c])
+                            && score >= threshold
+                        {
+                            let bbox = BBox::from_center(
+                                (row[0] + gx as f32) * s,
+                                (row[1] + gy as f32) * s,
+                                row[2].exp() * s,
+                                row[3].exp() * s,
+                            );
+                            detections.push(Detection {
+                                bbox,
+                                score,
+                                class_id,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +362,47 @@ mod tests {
         .unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[1].class_id, 1);
+    }
+
+    #[test]
+    fn decodes_yolox_grid_outputs() {
+        // A 64x64 input has 8x8 + 4x4 + 2x2 = 84 rows; each row here is 5 + 2 classes.
+        let layout = OutputLayout::yolox(&[1, 84, 7], 64).unwrap();
+        assert_eq!(
+            layout,
+            OutputLayout::Yolox {
+                classes: 2,
+                side: 64
+            }
+        );
+        assert!(
+            OutputLayout::yolox(&[1, 80, 7], 64).is_err(),
+            "anchor count must match"
+        );
+        let mut output = vec![0.0f32; layout.expected_len()];
+        // Stride-16 cell (gx 1, gy 2); the 64 stride-8 rows come first.
+        let row = 64 + 2 * 4 + 1;
+        output[row * 7..row * 7 + 7].copy_from_slice(&[0.5, 0.25, 2.0f32.ln(), 0.0, 0.9, 0.1, 0.8]);
+        let keep_all = DetectorSettings {
+            classes: Vec::new(),
+            confidence: 0.5,
+            ..DetectorSettings::default()
+        };
+        let dets = decode(&output, layout, &keep_all).unwrap();
+        assert_eq!(dets.len(), 1);
+        assert_eq!(dets[0].class_id, 1);
+        assert!(
+            (dets[0].score - 0.72).abs() < 1e-6,
+            "objectness x class score"
+        );
+        // Centre ((0.5 + 1) * 16, (0.25 + 2) * 16), size (2 * 16, 1 * 16).
+        let (cx, cy) = dets[0].bbox.center();
+        assert!(
+            (cx - 24.0).abs() < 1e-4 && (cy - 36.0).abs() < 1e-4,
+            "centre {cx},{cy}"
+        );
+        assert!((dets[0].bbox.x2 - dets[0].bbox.x1 - 32.0).abs() < 1e-3);
+        assert!((dets[0].bbox.y2 - dets[0].bbox.y1 - 16.0).abs() < 1e-3);
     }
 
     #[test]

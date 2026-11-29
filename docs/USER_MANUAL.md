@@ -158,6 +158,12 @@ On Linux, create the virtual camera once:
 
 Switch to **Pro Mode** in the top bar to see every setting.
 
+* **AI tracking model:** VertiStage needs a detection model to follow people. On first run the
+  sidebar shows an **AI tracking** card: click **Download** to fetch YOLOX-Nano (3.7 MB, by
+  Megvii, Apache-2.0 licence). It is checked against a fixed SHA-256 fingerprint and selected
+  automatically. Pro mode → AI Engine also offers the larger, more accurate YOLOX-Tiny (20 MB) and
+  lets you import your own `.onnx` file. Without a model the Green Frame stays centred in the Red
+  Zone (fixed framing).
 * **AI Engine:** model, hardware (*Auto* picks CoreML on Apple Silicon, DirectML or CUDA on
   Windows), input size (320 is fastest; 640 finds small, distant people), analysis rate and
   confidence. Raise *confidence* if empty chairs or posters get tracked.

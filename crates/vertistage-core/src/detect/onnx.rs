@@ -18,7 +18,10 @@ use ort::value::TensorRef;
 
 use super::letterbox::Preprocessor;
 use super::postprocess::{OutputLayout, decode, nms};
-use super::{DetectError, Detection, Detector, DetectorSettings, ExecutionProvider, mask_to_zone};
+use super::{
+    DetectError, Detection, Detector, DetectorSettings, ExecutionProvider, ModelFamily,
+    mask_to_zone,
+};
 use crate::frame::Frame;
 use crate::geometry::PixelRect;
 
@@ -98,6 +101,8 @@ pub struct OnnxOptions {
     pub intra_threads: usize,
     /// Where CoreML may cache compiled models (speeds up subsequent launches).
     pub model_cache_dir: Option<PathBuf>,
+    /// Pre- and post-processing convention of the model.
+    pub family: ModelFamily,
 }
 
 impl Default for OnnxOptions {
@@ -107,6 +112,7 @@ impl Default for OnnxOptions {
             input_size: 320,
             intra_threads: 0,
             model_cache_dir: None,
+            family: ModelFamily::Yolo,
         }
     }
 }
@@ -129,6 +135,7 @@ pub struct OnnxDetector {
     input_size: u32,
     fixed_input: bool,
     preprocessor: Preprocessor,
+    family: ModelFamily,
     name: String,
 }
 
@@ -248,7 +255,8 @@ impl OnnxDetector {
             output_name,
             input_size,
             fixed_input,
-            preprocessor: Preprocessor::new(),
+            preprocessor: Preprocessor::for_family(options.family),
+            family: options.family,
             name,
         })
     }
@@ -284,6 +292,7 @@ impl Detector for OnnxDetector {
             session,
             preprocessor,
             output_name,
+            family,
             ..
         } = self;
         let (letterbox, tensor) = preprocessor.run(frame, roi, side)?;
@@ -299,7 +308,10 @@ impl Detector for OnnxDetector {
         let (shape, data) = value
             .try_extract_tensor::<f32>()
             .map_err(|err| DetectError::Inference(err.to_string()))?;
-        let layout = OutputLayout::infer(&shape[..], side)?;
+        let layout = match family {
+            ModelFamily::Yolo => OutputLayout::infer(&shape[..], side)?,
+            ModelFamily::Yolox => OutputLayout::yolox(&shape[..], side)?,
+        };
         let raw = decode(data, layout, settings)?;
 
         let mut detections: Vec<Detection> = nms(raw, settings.nms_iou, settings.max_detections)
@@ -366,5 +378,48 @@ mod tests {
             .detect(&frame, roi, &DetectorSettings::default())
             .unwrap();
         assert!(detections.iter().all(|d| d.bbox.is_valid()));
+    }
+
+    /// YOLOX end-to-end check on a real photo, enabled with `VERTISTAGE_TEST_YOLOX` (a YOLOX
+    /// `.onnx`), `VERTISTAGE_TEST_RGB` (raw RGB24 pixels) and `VERTISTAGE_TEST_RGB_SIZE`
+    /// (`WIDTHxHEIGHT`). It prints what it finds so a person can compare it with the photo.
+    #[test]
+    fn runs_yolox_on_a_photo_when_configured() {
+        let (Some(model), Some(rgb), Some(size)) = (
+            std::env::var_os("VERTISTAGE_TEST_YOLOX").map(PathBuf::from),
+            std::env::var_os("VERTISTAGE_TEST_RGB").map(PathBuf::from),
+            std::env::var("VERTISTAGE_TEST_RGB_SIZE").ok(),
+        ) else {
+            eprintln!("skipped: VERTISTAGE_TEST_YOLOX / VERTISTAGE_TEST_RGB not set");
+            return;
+        };
+        let (w, h) = size.split_once('x').unwrap();
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        let options = OnnxOptions {
+            family: ModelFamily::Yolox,
+            input_size: 416,
+            ..OnnxOptions::default()
+        };
+        let mut detector = OnnxDetector::load(&model, &options).unwrap();
+        let pixels = std::fs::read(rgb).unwrap();
+        let frame = Frame::new(
+            w,
+            h,
+            crate::frame::PixelFormat::Rgb8,
+            pixels,
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+        let all = DetectorSettings {
+            classes: Vec::new(),
+            ..DetectorSettings::default()
+        };
+        let detections = detector
+            .detect(&frame, PixelRect::new(0, 0, w, h), &all)
+            .unwrap();
+        for d in &detections {
+            eprintln!("class {} score {:.2} box {:?}", d.class_id, d.score, d.bbox);
+        }
+        assert!(!detections.is_empty(), "YOLOX found nothing in the photo");
     }
 }

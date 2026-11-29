@@ -6,6 +6,7 @@
   import { studio } from "../../lib/studio.svelte";
   import type { ExecutionProvider } from "../../lib/types";
   import Icon from "../Icon.svelte";
+  import ModelDownload from "../ModelDownload.svelte";
   import Select from "../ui/Select.svelte";
   import Slider from "../ui/Slider.svelte";
 
@@ -67,6 +68,7 @@
     <Icon name="upload" size={14} />
   </button>
 </div>
+<ModelDownload />
 <Select
   label="Hardware"
   value={d.executionProvider}

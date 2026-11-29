@@ -67,9 +67,11 @@ cargo run -p vertistage-cli -- run -i camera:native:0 --syphon --obs        # li
 cargo run -p vertistage-cli -- batch --urls links.txt --output-dir clips
 ```
 
-AI tracking needs an ONNX person detector (`docker/model-forge` exports YOLO models with a
-SHA-256 manifest; import one in Pro mode → AI Engine). Without a model VertiStage still frames
-the Red Zone with fixed framing.
+AI tracking needs an ONNX person detector. The app downloads one in a click (*AI tracking* card
+in the sidebar, or Pro mode → AI Engine): Megvii's YOLOX-Nano or YOLOX-Tiny (Apache-2.0), fetched
+from the official release and verified by SHA-256. You can also import your own `.onnx`
+(`docker/model-forge` exports Ultralytics YOLO models). Until a model is installed VertiStage
+frames the Red Zone with fixed framing.
 
 ## Status
 

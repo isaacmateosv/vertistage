@@ -10,6 +10,7 @@ import type {
   BatchEvent,
   BatchSettings,
   CaptureDevice,
+  CatalogModel,
   ClipRange,
   ExportEvent,
   LicenseTexts,
@@ -60,6 +61,8 @@ export const uninstallPlan = () => invoke<UninstallPlan>("uninstall_plan");
 export const uninstall = (options: UninstallOptions) => invoke<void>("uninstall", { options });
 export const installResolver = () => invoke<string>("install_resolver");
 export const importModel = (path: string) => invoke<string>("import_model", { path });
+export const modelCatalog = () => invoke<CatalogModel[]>("model_catalog");
+export const downloadModel = (id: string) => invoke<string>("download_model", { id });
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
 export const openLink = (url: string) => invoke<void>("open_link", { url });
 export const checkUpdates = () => invoke<UpdateInfo>("check_updates");
@@ -171,6 +174,8 @@ export const onBatchEvent = (cb: (event: BatchEvent) => void): Promise<UnlistenF
   listen<BatchEvent>("batch://event", (e) => cb(e.payload));
 export const onResolverProgress = (cb: (bytes: number) => void): Promise<UnlistenFn> =>
   listen<number>("resolver://progress", (e) => cb(e.payload));
+export const onModelProgress = (cb: (id: string, bytes: number) => void): Promise<UnlistenFn> =>
+  listen<[string, number]>("model://progress", (e) => cb(e.payload[0], e.payload[1]));
 export const onUpdateProgress = (
   cb: (received: number, total: number | null) => void,
 ): Promise<UnlistenFn> =>
