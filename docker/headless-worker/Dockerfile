@@ -13,6 +13,10 @@ ARG RUST_IMAGE=rust:1.100-slim-trixie
 ARG RUNTIME_IMAGE=debian:trixie-slim
 
 FROM ${RUST_IMAGE} AS build
+# bindgen (v4l2 bindings) needs libclang; mozjpeg's x86 SIMD code is assembled with nasm.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libclang-dev nasm \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # rust-toolchain.toml pins the exact toolchain; rustup installs it on first use.
 COPY rust-toolchain.toml rustfmt.toml clippy.toml Cargo.toml Cargo.lock ./
