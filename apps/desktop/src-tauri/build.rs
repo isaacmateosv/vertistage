@@ -25,10 +25,16 @@ fn link_clang_runtime() {
             return;
         }
     };
-    let runtime = resource_dir.join("lib").join("darwin").join("libclang_rt.osx.a");
+    let runtime = resource_dir
+        .join("lib")
+        .join("darwin")
+        .join("libclang_rt.osx.a");
     if runtime.is_file() {
         println!("cargo:rustc-link-arg={}", runtime.display());
     } else {
-        println!("cargo:warning={} not found; compiler-rt not linked", runtime.display());
+        println!(
+            "cargo:warning={} not found; compiler-rt not linked",
+            runtime.display()
+        );
     }
 }
