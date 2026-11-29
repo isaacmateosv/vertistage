@@ -57,6 +57,9 @@ pub enum ShmError {
     Os(#[from] std::io::Error),
     #[error("shared memory segment is not a VertiStage frame ring")]
     BadHeader,
+    /// Windows only: a reader still holds the previous segment, so its name is taken.
+    #[error("shared memory segment is still held by a reader")]
+    Busy,
 }
 
 /// Minimal, mapped shared-memory region.
@@ -145,7 +148,16 @@ impl SharedFrameWriter {
         if needs_new {
             self.close_segment();
             let len = HEADER_SIZE + SLOT_COUNT * slot_size;
-            let os = sys::create(&self.name, len)?;
+            let os = match sys::create(&self.name, len) {
+                Ok(os) => os,
+                // A reader still maps the old segment (Windows keeps the name until its last
+                // handle closes). Readers drop it once they see it closed; retry next frame.
+                Err(ShmError::Busy) => {
+                    tracing::debug!(name = %self.name, "shared memory busy; frame dropped");
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            };
             let mut region = Region {
                 ptr: os.ptr,
                 len,
@@ -464,7 +476,9 @@ mod sys {
 
 #[cfg(windows)]
 mod sys {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows::Win32::System::Memory::{
         CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_BASIC_INFORMATION,
         MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE,
@@ -503,6 +517,15 @@ mod sys {
             )
         }
         .map_err(|e| ShmError::Os(std::io::Error::other(e)))?;
+        // SAFETY: reads the calling thread's last-error value right after the call above.
+        let last_error = unsafe { GetLastError() };
+        if last_error == ERROR_ALREADY_EXISTS {
+            // The name still refers to a previous segment that a reader holds open; it would
+            // come back with its old size. Report it so the writer retries later.
+            // SAFETY: closing the handle we own.
+            let _ = unsafe { CloseHandle(handle) };
+            return Err(ShmError::Busy);
+        }
         match view(handle, len) {
             Ok(ptr) => Ok(Mapping {
                 ptr,
@@ -613,6 +636,12 @@ mod tests {
             .write(&Frame::solid(64, 64, PixelFormat::Bgra8, [1, 2, 3], Duration::ZERO).unwrap())
             .unwrap();
         assert!(reader.is_closed());
+        // Windows keeps a segment's name until its last handle closes: once the reader lets
+        // go, the writer's next frame creates the new segment.
+        drop(reader);
+        writer
+            .write(&Frame::solid(64, 64, PixelFormat::Bgra8, [1, 2, 3], Duration::ZERO).unwrap())
+            .unwrap();
         let mut reopened = SharedFrameReader::open(&name).unwrap();
         assert_eq!(reopened.read_new().unwrap().width(), 64);
     }
@@ -635,6 +664,8 @@ mod tests {
         let mut reader = SharedFrameReader::open(&name).unwrap();
         assert_eq!(reader.read_new().unwrap().rgb_at(1, 1), Some([9, 8, 7]));
         sink.close();
+        // On Windows a segment lives until its last handle (here the reader's) closes.
+        drop(reader);
         assert!(
             SharedFrameReader::open(&name).is_err(),
             "segment removed on close"
