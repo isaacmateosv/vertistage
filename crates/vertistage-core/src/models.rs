@@ -262,7 +262,10 @@ impl ModelStore {
 }
 
 /// Creates the detector a profile asks for: [`FIXED_FRAMING_MODEL`] gives fixed framing (no
-/// AI); anything else is an ONNX model resolved through the store.
+/// AI); anything else is an ONNX model resolved through the store. Detection models are
+/// bring-your-own, so a model that is not installed falls back to fixed framing with a warning:
+/// exports, batches and live output keep working until one is imported. A corrupt model or a
+/// runtime that fails to load it is still an error.
 pub fn create_detector(
     settings: &DetectorSettings,
     store: &ModelStore,
@@ -270,9 +273,14 @@ pub fn create_detector(
     if settings.model == FIXED_FRAMING_MODEL {
         return Ok(Box::new(FixedFramingDetector));
     }
-    let path = store
-        .resolve(&settings.model)
-        .map_err(|err| DetectError::RuntimeUnavailable(err.to_string()))?;
+    let path = match store.resolve(&settings.model) {
+        Ok(path) => path,
+        Err(ModelError::NotInstalled(model)) => {
+            tracing::warn!(%model, "detection model not installed; using fixed framing");
+            return Ok(Box::new(FixedFramingDetector));
+        }
+        Err(err) => return Err(DetectError::RuntimeUnavailable(err.to_string())),
+    };
     onnx_detector(&path, settings)
 }
 
@@ -366,11 +374,13 @@ mod tests {
             ..DetectorSettings::default()
         };
         assert!(create_detector(&settings, &s).is_ok());
+        // Bring-your-own models: a missing one falls back to fixed framing instead of failing.
         let missing = DetectorSettings {
             model: String::from("not-installed"),
             ..DetectorSettings::default()
         };
-        assert!(create_detector(&missing, &s).is_err());
+        let detector = create_detector(&missing, &s).unwrap();
+        assert_eq!(detector.name(), FixedFramingDetector.name());
         let _ = fs::remove_dir_all(s.dir());
     }
 }
