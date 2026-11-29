@@ -69,7 +69,7 @@ the Red Zone with fixed framing.
 
 ## Status
 
-Release builds target macOS 13+ (Apple Silicon and Intel), Windows 10/11 x64 and x86_64 Linux
+Release builds target macOS 13.4+ (Apple Silicon and Intel), Windows 10/11 x64 and x86_64 Linux
 with glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 40 or newer).
 
 All six build phases are implemented. They are tested on macOS (Intel, plus an Apple Silicon
