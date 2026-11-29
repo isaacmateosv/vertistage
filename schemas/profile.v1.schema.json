@@ -1,0 +1,739 @@
+{
+  "$defs": {
+    "AspectRatio": {
+      "description": "Output aspect ratios of the Green viewport (width : height).",
+      "oneOf": [
+        {
+          "enum": [
+            "3:4",
+            "1:1"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "9:16",
+          "description": "TikTok, Reels, Shorts.",
+          "type": "string"
+        },
+        {
+          "const": "4:5",
+          "description": "Instagram feed portrait.",
+          "type": "string"
+        }
+      ]
+    },
+    "AudioMode": {
+      "description": "How audio is handled in exports and recordings.",
+      "oneOf": [
+        {
+          "const": "passthrough",
+          "description": "Copy the source audio stream untouched.",
+          "type": "string"
+        },
+        {
+          "const": "aac",
+          "description": "Re-encode to AAC (needed when the source codec does not fit the container).",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Drop audio.",
+          "type": "string"
+        }
+      ]
+    },
+    "AutoStrategy": {
+      "description": "How automatic mode ranks the people inside the Red Zone.",
+      "oneOf": [
+        {
+          "enum": [
+            "largest",
+            "highestConfidence",
+            "closestToCenter"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "balanced",
+          "description": "Weighted mix of size, centrality and confidence.",
+          "type": "string"
+        }
+      ]
+    },
+    "ColorLock": {
+      "description": "Outfit-colour lock.",
+      "properties": {
+        "minRatio": {
+          "description": "Minimum fraction of the torso that must match the range (`0.0..=1.0`).",
+          "format": "float",
+          "type": "number"
+        },
+        "range": {
+          "$ref": "#/$defs/HsvRange"
+        }
+      },
+      "required": [
+        "range",
+        "minRatio"
+      ],
+      "type": "object"
+    },
+    "DetectorSettings": {
+      "description": "Detector settings (persisted in profiles; shown in the Pro \"AI Engine\" panel).",
+      "properties": {
+        "classes": {
+          "default": [
+            0
+          ],
+          "description": "Class ids to keep; empty keeps every class.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "confidence": {
+          "default": 0.3499999940395355,
+          "description": "Minimum class confidence (`0.0..=1.0`).",
+          "format": "float",
+          "type": "number"
+        },
+        "executionProvider": {
+          "$ref": "#/$defs/ExecutionProvider",
+          "default": "auto"
+        },
+        "inputSize": {
+          "default": 320,
+          "description": "Square model input size in pixels (320, 480 or 640); fixed-size models override it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxDetections": {
+          "default": 50,
+          "description": "Upper bound on boxes kept per frame after NMS.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxHz": {
+          "default": 25.0,
+          "description": "Maximum analysis rate of the live tracker.",
+          "format": "float",
+          "type": "number"
+        },
+        "model": {
+          "default": "yolo11n",
+          "description": "Model id from the model manifest (e.g. `yolo11n`) or a path to an `.onnx` file.",
+          "type": "string"
+        },
+        "nmsIou": {
+          "default": 0.44999998807907104,
+          "description": "IoU above which overlapping boxes of the same class are suppressed.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "EncoderPreference": {
+      "description": "Hardware video encoder preference; `Auto` picks the platform encoder.",
+      "oneOf": [
+        {
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "videotoolbox",
+          "description": "Apple VideoToolbox (macOS).",
+          "type": "string"
+        },
+        {
+          "const": "nvenc",
+          "description": "NVIDIA NVENC.",
+          "type": "string"
+        },
+        {
+          "const": "amf",
+          "description": "AMD AMF.",
+          "type": "string"
+        },
+        {
+          "const": "qsv",
+          "description": "Intel Quick Sync.",
+          "type": "string"
+        },
+        {
+          "const": "vaapi",
+          "description": "VA-API (Linux).",
+          "type": "string"
+        },
+        {
+          "const": "x264",
+          "description": "Software x264 (only in GPL builds of FFmpeg, such as most system installs).",
+          "type": "string"
+        },
+        {
+          "const": "openh264",
+          "description": "Software OpenH264 (the bundled LGPL FFmpeg's software encoder).",
+          "type": "string"
+        }
+      ]
+    },
+    "ExecutionProvider": {
+      "description": "Hardware backend for inference. `Auto` picks the best provider compiled into this build and\nsilently falls back to the CPU when a provider fails to initialise.",
+      "oneOf": [
+        {
+          "enum": [
+            "auto",
+            "cpu"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "coreml",
+          "description": "Apple CoreML: Neural Engine, GPU and CPU.",
+          "type": "string"
+        },
+        {
+          "const": "metal",
+          "description": "CoreML restricted to the GPU (Metal) and CPU.",
+          "type": "string"
+        },
+        {
+          "const": "directml",
+          "description": "Windows DirectML (any DirectX 12 GPU).",
+          "type": "string"
+        },
+        {
+          "const": "cuda",
+          "description": "NVIDIA CUDA (with TensorRT where available).",
+          "type": "string"
+        },
+        {
+          "const": "openvino",
+          "description": "Intel OpenVINO.",
+          "type": "string"
+        }
+      ]
+    },
+    "FallbackAction": {
+      "description": "What to do once the hold time after losing the subject has elapsed.",
+      "oneOf": [
+        {
+          "const": "holdPosition",
+          "description": "Keep the last framing indefinitely.",
+          "type": "string"
+        },
+        {
+          "const": "returnToCenter",
+          "description": "Glide slowly back to the centre of the Red Zone.",
+          "type": "string"
+        },
+        {
+          "const": "switchToNextSubject",
+          "description": "Follow the next active person in the Red Zone.",
+          "type": "string"
+        },
+        {
+          "const": "homeAnchor",
+          "description": "Glide to the custom home anchor (e.g. the podium).",
+          "type": "string"
+        }
+      ]
+    },
+    "FallbackSettings": {
+      "description": "Out-of-frame behaviour.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/FallbackAction",
+          "default": "returnToCenter"
+        },
+        "holdMs": {
+          "default": 2000,
+          "description": "How long the last framing is held after the subject disappears.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NormPoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Home anchor in normalized canvas coordinates (used by `HomeAnchor`)."
+        }
+      },
+      "type": "object"
+    },
+    "GimbalParams": {
+      "description": "Tunable physics of the virtual gimbal (persisted in profiles).",
+      "properties": {
+        "deadzone": {
+          "default": 0.06,
+          "description": "Dead zone as a fraction of the viewport width (`0.0..=0.45`).",
+          "format": "double",
+          "type": "number"
+        },
+        "fallbackSpeed": {
+          "default": 0.35,
+          "description": "Speed multiplier (`0.05..=1.0`) for fallback glides (return to centre, home anchor).",
+          "format": "double",
+          "type": "number"
+        },
+        "feedforward": {
+          "default": 0.6,
+          "description": "Fraction (`0.0..=1.0`) of the subject's velocity fed forward while following.",
+          "format": "double",
+          "type": "number"
+        },
+        "headroom": {
+          "default": 0.08,
+          "description": "Vertical headroom as a fraction of the crop height, applied when the crop can move\nvertically (positive values leave more space above the subject).",
+          "format": "double",
+          "type": "number"
+        },
+        "kd": {
+          "default": 0.0,
+          "description": "Derivative gain (damps sudden aim changes; usually 0).",
+          "format": "double",
+          "type": "number"
+        },
+        "ki": {
+          "default": 0.0,
+          "description": "Integral gain (removes steady-state error on slow drifts; usually 0).",
+          "format": "double",
+          "type": "number"
+        },
+        "kp": {
+          "default": 3.5,
+          "description": "Proportional gain in 1/s: how fast the remaining error is closed.",
+          "format": "double",
+          "type": "number"
+        },
+        "maxAccel": {
+          "default": 1.6,
+          "description": "Maximum acceleration in canvas widths per second².",
+          "format": "double",
+          "type": "number"
+        },
+        "maxSpeed": {
+          "default": 0.55,
+          "description": "Maximum pan speed in canvas widths per second.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "HsvRange": {
+      "description": "An HSV colour range picked with the eyedropper (outfit lock).",
+      "properties": {
+        "hue": {
+          "description": "Centre hue in degrees.",
+          "format": "float",
+          "type": "number"
+        },
+        "hueTolerance": {
+          "description": "Accepted hue deviation in degrees (ignored for achromatic ranges).",
+          "format": "float",
+          "type": "number"
+        },
+        "satMax": {
+          "format": "float",
+          "type": "number"
+        },
+        "satMin": {
+          "format": "float",
+          "type": "number"
+        },
+        "valMax": {
+          "format": "float",
+          "type": "number"
+        },
+        "valMin": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "hue",
+        "hueTolerance",
+        "satMin",
+        "satMax",
+        "valMin",
+        "valMax"
+      ],
+      "type": "object"
+    },
+    "NormPoint": {
+      "description": "A point in normalized canvas coordinates (`0.0..=1.0` on both axes).",
+      "properties": {
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "NormRect": {
+      "description": "Axis-aligned rectangle in normalized canvas coordinates (`0.0..=1.0`).",
+      "properties": {
+        "h": {
+          "format": "double",
+          "type": "number"
+        },
+        "w": {
+          "format": "double",
+          "type": "number"
+        },
+        "x": {
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "type": "object"
+    },
+    "OutputSettings": {
+      "description": "Output and encoding settings.",
+      "properties": {
+        "audio": {
+          "$ref": "#/$defs/AudioMode",
+          "default": "passthrough"
+        },
+        "audioOffsetMs": {
+          "default": 0,
+          "description": "Audio delay relative to video (positive delays audio).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "bitrateKbps": {
+          "default": 12000,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "encoder": {
+          "$ref": "#/$defs/EncoderPreference",
+          "default": "auto"
+        },
+        "fpsCap": {
+          "default": null,
+          "description": "Optional frame-rate cap for live output and exports.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scaleQuality": {
+          "$ref": "#/$defs/ScaleQuality",
+          "default": "balanced"
+        },
+        "width": {
+          "default": 1080,
+          "description": "Output width in pixels; the height follows the aspect ratio (1080 → 1080×1920 at 9:16).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ScaleQuality": {
+      "description": "Scaling filter used for the vertical output.",
+      "oneOf": [
+        {
+          "const": "fast",
+          "description": "Bilinear: lowest CPU cost, for previews and weak machines.",
+          "type": "string"
+        },
+        {
+          "const": "balanced",
+          "description": "Catmull-Rom bicubic: sharp, a good default for live output.",
+          "type": "string"
+        },
+        {
+          "const": "best",
+          "description": "Lanczos3: best quality, used for offline export.",
+          "type": "string"
+        }
+      ]
+    },
+    "SceneCutParams": {
+      "description": "Scene-cut detection settings (persisted in profiles).",
+      "properties": {
+        "cooldownMs": {
+          "default": 500,
+          "description": "Minimum time between two detected cuts.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "default": 0.5,
+          "description": "`0.0` reacts only to obvious cuts, `1.0` is very sensitive.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "SubjectSettings": {
+      "description": "Subject-lock settings (persisted in profiles).",
+      "properties": {
+        "autoStrategy": {
+          "$ref": "#/$defs/AutoStrategy",
+          "default": "balanced"
+        },
+        "colorLock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorLock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When set, sessions start in outfit-colour lock mode (useful for batch jobs)."
+        },
+        "fallback": {
+          "$ref": "#/$defs/FallbackSettings",
+          "default": {
+            "action": "returnToCenter",
+            "holdMs": 2000,
+            "home": null
+          }
+        },
+        "reidMinSimilarity": {
+          "default": 0.6000000238418579,
+          "description": "Minimum appearance similarity (`0.0..=1.0`) to re-acquire a locked subject.",
+          "format": "float",
+          "type": "number"
+        },
+        "reidWindowMs": {
+          "default": 5000,
+          "description": "How long a click-locked subject is searched for by appearance after disappearing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "switchDwellMs": {
+          "default": 600,
+          "description": "…continuously for this long.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "switchMargin": {
+          "default": 1.350000023841858,
+          "description": "A challenger must score this many times higher to take over an automatic/colour lock…",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "TrackerSettings": {
+      "description": "Tracker settings (persisted in profiles).",
+      "properties": {
+        "highThreshold": {
+          "default": 0.5,
+          "description": "Detections at or above this score take part in the first association.",
+          "format": "float",
+          "type": "number"
+        },
+        "lostTimeoutMs": {
+          "default": 1500,
+          "description": "How long a lost track is kept for re-association.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lowMatchIou": {
+          "default": 0.5,
+          "description": "Minimum IoU for the second (low-confidence) association.",
+          "format": "float",
+          "type": "number"
+        },
+        "lowThreshold": {
+          "default": 0.10000000149011612,
+          "description": "Detections between this and `high_threshold` only rescue existing tracks.",
+          "format": "float",
+          "type": "number"
+        },
+        "matchIou": {
+          "default": 0.20000000298023224,
+          "description": "Minimum IoU for the first (confident) association.",
+          "format": "float",
+          "type": "number"
+        },
+        "minBoxArea": {
+          "default": 100.0,
+          "description": "Detections smaller than this area (px²) are ignored.",
+          "format": "float",
+          "type": "number"
+        },
+        "newTrackThreshold": {
+          "default": 0.6000000238418579,
+          "description": "Minimum score for an unmatched detection to start a new track.",
+          "format": "float",
+          "type": "number"
+        },
+        "tentativeMatchIou": {
+          "default": 0.30000001192092896,
+          "description": "Minimum IoU to confirm a tentative track.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The on-disk document: the profile plus its schema version.",
+  "properties": {
+    "aspect": {
+      "$ref": "#/$defs/AspectRatio",
+      "default": "9:16"
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "detector": {
+      "$ref": "#/$defs/DetectorSettings",
+      "default": {
+        "classes": [
+          0
+        ],
+        "confidence": 0.3499999940395355,
+        "executionProvider": "auto",
+        "inputSize": 320,
+        "maxDetections": 50,
+        "maxHz": 25.0,
+        "model": "yolo11n",
+        "nmsIou": 0.44999998807907104
+      }
+    },
+    "gimbal": {
+      "$ref": "#/$defs/GimbalParams",
+      "default": {
+        "deadzone": 0.06,
+        "fallbackSpeed": 0.35,
+        "feedforward": 0.6,
+        "headroom": 0.08,
+        "kd": 0.0,
+        "ki": 0.0,
+        "kp": 3.5,
+        "maxAccel": 1.6,
+        "maxSpeed": 0.55
+      }
+    },
+    "name": {
+      "default": "Default",
+      "type": "string"
+    },
+    "output": {
+      "$ref": "#/$defs/OutputSettings",
+      "default": {
+        "audio": "passthrough",
+        "audioOffsetMs": 0,
+        "bitrateKbps": 12000,
+        "encoder": "auto",
+        "fpsCap": null,
+        "scaleQuality": "balanced",
+        "width": 1080
+      }
+    },
+    "redZone": {
+      "$ref": "#/$defs/NormRect",
+      "default": {
+        "h": 1.0,
+        "w": 1.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "description": "The Red Zone, normalized to the input canvas."
+    },
+    "sceneCut": {
+      "$ref": "#/$defs/SceneCutParams",
+      "default": {
+        "cooldownMs": 500,
+        "enabled": true,
+        "sensitivity": 0.5
+      }
+    },
+    "schemaVersion": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "subject": {
+      "$ref": "#/$defs/SubjectSettings",
+      "default": {
+        "autoStrategy": "balanced",
+        "colorLock": null,
+        "fallback": {
+          "action": "returnToCenter",
+          "holdMs": 2000,
+          "home": null
+        },
+        "reidMinSimilarity": 0.6000000238418579,
+        "reidWindowMs": 5000,
+        "switchDwellMs": 600,
+        "switchMargin": 1.350000023841858
+      }
+    },
+    "tracker": {
+      "$ref": "#/$defs/TrackerSettings",
+      "default": {
+        "highThreshold": 0.5,
+        "lostTimeoutMs": 1500,
+        "lowMatchIou": 0.5,
+        "lowThreshold": 0.10000000149011612,
+        "matchIou": 0.20000000298023224,
+        "minBoxArea": 100.0,
+        "newTrackThreshold": 0.6000000238418579,
+        "tentativeMatchIou": 0.30000001192092896
+      }
+    }
+  },
+  "required": [
+    "schemaVersion"
+  ],
+  "title": "ProfileDocument",
+  "type": "object"
+}

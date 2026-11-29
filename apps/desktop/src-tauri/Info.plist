@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged by Tauri into the generated app Info.plist (and embedded in dev binaries). -->
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>VertiStage reads your camera or capture device to track the subject and produce the vertical feed.</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>VertiStage can pass your camera's audio through to recordings and exports.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>VertiStage connects to OBS Studio and to phone camera apps (RTSP, SRT, NDI) on your local network.</string>
+</dict>
+</plist>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- VertiStage app icon master. Rendered to every platform format by scripts/generate-icons.sh.
+       A wide stage frame (red zone) holding a glowing 9:16 tracking viewport (green frame). -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d222b"/>
+      <stop offset="1" stop-color="#090b0e"/>
+    </linearGradient>
+    <linearGradient id="viewport-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3dffa0" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#22e584" stop-opacity="0.10"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-40%" width="220%" height="180%">
+      <feGaussianBlur stdDeviation="22" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded-square body on the macOS 824/1024 icon grid -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#body)"/>
+  <rect x="101" y="101" width="822" height="822" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
+
+  <!-- Red Zone: the wide stage frame -->
+  <rect x="188" y="316" width="648" height="392" rx="40" fill="#11151b" stroke="#ff4d4f" stroke-width="30"/>
+
+  <!-- Motion streaks: the viewport glides like a motorized gimbal -->
+  <g stroke="#22e584" stroke-linecap="round" stroke-width="18">
+    <line x1="318" y1="452" x2="446" y2="452" stroke-opacity="0.35"/>
+    <line x1="270" y1="512" x2="446" y2="512" stroke-opacity="0.55"/>
+    <line x1="318" y1="572" x2="446" y2="572" stroke-opacity="0.35"/>
+  </g>
+
+  <!-- Green Frame: the 9:16 virtual-gimbal viewport -->
+  <g filter="url(#glow)">
+    <rect x="496" y="352" width="180" height="320" rx="26" fill="url(#viewport-fill)" stroke="#22e584" stroke-width="26"/>
+  </g>
+
+  <!-- Tracked subject -->
+  <circle cx="586" cy="462" r="38" fill="#eafff4"/>
+  <path d="M526 642 C526 566 552 524 586 524 C620 524 646 566 646 642 Z" fill="#eafff4"/>
+</svg>

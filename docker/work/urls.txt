@@ -1,0 +1,2 @@
+# One input per line: a URL or a path under /work, optionally followed by START [END].
+# https://www.youtube.com/watch?v=VIDEO_ID 00:10:00 00:11:00

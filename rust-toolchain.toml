@@ -1,0 +1,6 @@
+# Pinned so `cargo clippy -- -D warnings` behaves identically on every machine and in CI.
+# Bump deliberately (and fix any new lints in the same change).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

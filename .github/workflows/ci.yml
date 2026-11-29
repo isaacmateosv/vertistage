@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    name: Rust formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all -- --check
+
+  frontend:
+    name: Frontend (svelte-check, ESLint, Prettier, build)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run build
+
+  licences:
+    name: Third-party licence notices are current
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: python3 scripts/third-party-licenses.py --check
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libv4l-dev libudev-dev libclang-dev ffmpeg
+      - name: FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+
+      # tauri::generate_context! needs the built frontend.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+
+      # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  macos-intel:
+    name: Rust (x86_64-apple-darwin cross-check)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: rustup target add x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-apple-darwin
+      - run: cargo clippy --workspace --all-targets --locked --target x86_64-apple-darwin -- -D warnings
+
+  end-to-end:
+    name: End to end (CLI export, batch, shared-memory live output)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg g++
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e
+      - run: cargo build --locked -p vertistage-cli
+      - name: Test media
+        run: |
+          mkdir -p e2e
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000 -t 4 -c:v libx264 -pix_fmt yuv420p \
+            -c:a aac -shortest e2e/wide.mp4
+      - name: Export a trimmed vertical clip
+        run: |
+          ./target/debug/vertistage-cli --data-dir e2e/home run -i e2e/wide.mp4 --start 1 --end 3 \
+            --model none -o e2e/vertical.mp4
+          size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 e2e/vertical.mp4)
+          test "$size" = "1080,1920" || { echo "unexpected size $size"; exit 1; }
+          audio=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 e2e/vertical.mp4)
+          test -n "$audio" || { echo "audio was dropped"; exit 1; }
+      - name: Batch queue with a report
+        run: |
+          printf '%s\n' "$PWD/e2e/wide.mp4 0:00-0:02" "$PWD/e2e/wide.mp4 0:02 0:04" > e2e/list.txt
+          ./target/debug/vertistage-cli --data-dir e2e/home batch --urls e2e/list.txt \
+            --output-dir e2e/batch --json > e2e/report.json
+          python3 -c "import json; r=json.load(open('e2e/report.json')); assert r['completed']==2, r"
+          ls e2e/batch
+      - name: Live shared-memory output read by the C++ OBS plugin reader
+        run: |
+          g++ -std=c++17 -O2 -Iobs-plugin/include obs-plugin/src/shm-reader.cpp \
+            obs-plugin/tests/shm_reader_probe.cpp -o e2e/shm_probe -lrt
+          ./target/debug/vertistage-cli --data-dir e2e/home run -i e2e/wide.mp4 --live --model none \
+            --shm --duration 8 &
+          sleep 3
+          ./e2e/shm_probe vertistage-live 30
+          wait
+
+  docker:
+    name: Docker headless worker
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/headless-worker/Dockerfile
+          push: false
+          load: true
+          tags: vertistage-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - run: docker run --rm vertistage-worker:ci info

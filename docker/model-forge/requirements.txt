@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Pinned toolchain for exporting detection models to ONNX. torch/torchvision come from the
+# PyTorch CPU index (see the Dockerfile); everything else from PyPI.
+ultralytics==8.4.220
+onnx==1.23.2
+onnxslim==0.1.99
+onnxruntime==1.32.0

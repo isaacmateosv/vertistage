@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "name": "Edited Video / YouTube Clip",
+  "description": "Example for the headless worker. Set detector.model to an id from docker/models/models-manifest.json (e.g. yolo11n) to enable AI tracking.",
+  "redZone": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 1.0,
+    "h": 1.0
+  },
+  "aspect": "9:16",
+  "detector": {
+    "model": "none",
+    "executionProvider": "auto",
+    "inputSize": 320,
+    "maxHz": 25.0,
+    "confidence": 0.35,
+    "nmsIou": 0.45,
+    "classes": [
+      0
+    ],
+    "maxDetections": 50
+  },
+  "tracker": {
+    "highThreshold": 0.5,
+    "lowThreshold": 0.1,
+    "newTrackThreshold": 0.6,
+    "matchIou": 0.2,
+    "lowMatchIou": 0.5,
+    "tentativeMatchIou": 0.3,
+    "lostTimeoutMs": 800,
+    "minBoxArea": 100.0
+  },
+  "subject": {
+    "autoStrategy": "balanced",
+    "colorLock": null,
+    "reidWindowMs": 5000,
+    "reidMinSimilarity": 0.6,
+    "switchMargin": 1.35,
+    "switchDwellMs": 600,
+    "fallback": {
+      "holdMs": 600,
+      "action": "switchToNextSubject",
+      "home": null
+    }
+  },
+  "gimbal": {
+    "deadzone": 0.05,
+    "kp": 4.0,
+    "ki": 0.0,
+    "kd": 0.0,
+    "feedforward": 0.6,
+    "maxSpeed": 0.8,
+    "maxAccel": 2.5,
+    "headroom": 0.08,
+    "fallbackSpeed": 0.35
+  },
+  "sceneCut": {
+    "enabled": true,
+    "sensitivity": 0.8,
+    "cooldownMs": 300
+  },
+  "output": {
+    "width": 1080,
+    "fpsCap": null,
+    "scaleQuality": "balanced",
+    "encoder": "auto",
+    "bitrateKbps": 12000,
+    "audio": "passthrough",
+    "audioOffsetMs": 0
+  }
+}

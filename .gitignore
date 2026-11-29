@@ -1,0 +1,43 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend
+node_modules/
+/apps/desktop/ui/dist/
+*.tsbuildinfo
+
+# Tauri generated capability schemas
+/apps/desktop/src-tauri/gen/schemas/
+
+# Fetched/built native frameworks (scripts/build-syphon.sh, scripts/fetch-onnxruntime-macos-x64.sh)
+/apps/desktop/src-tauri/Frameworks/
+/apps/desktop/src-tauri/binaries/
+
+# Release-time Tauri config overrides (scripts/release-config.mjs)
+/release-config.json
+
+# Docker worker outputs
+/docker/output/
+/docker/models/
+
+# Runtime artifacts: models are downloaded and SHA-256 verified, never committed
+*.onnx
+/models/
+/out/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Logs and secrets
+*.log
+.env
+.env.*
+!.env.example
+
+# Local agent tooling (machine-specific paths)
+/.claude/

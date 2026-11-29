@@ -1,0 +1,5 @@
+packages:
+  - apps/desktop/ui
+minimumReleaseAgeExclude:
+  - '@eslint/config-array@0.23.7'
+  - eslint@10.16.0

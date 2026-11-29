@@ -1,0 +1,76 @@
+# VertiStage headless worker services.
+#
+#   docker compose -f docker/docker-compose.yml up live            # live SRT in → vertical SRT out
+#   docker compose -f docker/docker-compose.yml run --rm batch     # process work/urls.txt
+#   docker compose -f docker/docker-compose.yml run --rm --profile tools forge
+#
+# Put profiles (.vertistage.json) in docker/profiles, ONNX models in docker/models (or let the
+# worker run with `--model none` for fixed framing), and batch inputs in docker/work.
+
+name: vertistage
+
+x-worker: &worker
+  build:
+    context: ..
+    dockerfile: docker/headless-worker/Dockerfile
+  image: ${VERTISTAGE_IMAGE:-vertistage-worker:local}
+  restart: unless-stopped
+  volumes:
+    - vertistage-data:/data
+    - ./profiles:/profiles:ro
+    - ./models:/data/models:ro
+
+services:
+  # Live: a camera, encoder or OBS pushes SRT to :9000; the vertical feed is served as SRT on
+  # :9710 (pull it from OBS Media Source: srt://HOST:9710?mode=caller) and recorded to ./output.
+  live:
+    <<: *worker
+    command:
+      - run
+      - --input
+      - "srt://0.0.0.0:9000?mode=listener"
+      - --live
+      - --profile
+      - /profiles/live.vertistage.json
+      - --srt-out
+      - "9710"
+      - --srt-bind
+      - "0.0.0.0"
+    ports:
+      - "9000:9000/udp"
+      - "9710:9710/udp"
+
+  # Batch: one `URL [START [END]]` or file path per line in ./work/urls.txt; clips land in
+  # ./output with a batch-report.json. Re-run with `--resume` after an interruption.
+  batch:
+    <<: *worker
+    restart: "no"
+    profiles: ["batch"]
+    command:
+      - batch
+      - --urls
+      - /work/urls.txt
+      - --profile
+      - /profiles/batch.vertistage.json
+      - --output-dir
+      - /output
+      - --json
+    volumes:
+      - vertistage-data:/data
+      - ./profiles:/profiles:ro
+      - ./models:/data/models:ro
+      - ./work:/work:ro
+      - ./output:/output
+
+  # Model forge: exports ONNX detectors + models-manifest.json into ./models.
+  forge:
+    build:
+      context: ./model-forge
+    image: vertistage-model-forge:local
+    profiles: ["tools"]
+    restart: "no"
+    volumes:
+      - ./models:/out
+
+volumes:
+  vertistage-data:

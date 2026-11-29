@@ -1,0 +1,85 @@
+name: FFmpeg (LGPL)
+
+# Builds the LGPL FFmpeg bundled with VertiStage for every desktop target (scripts/build-ffmpeg.sh).
+# Called by release.yml; also runs weekly against the newest FFmpeg release so a breaking upstream
+# change shows up before the next VertiStage release.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: FFmpeg version, or "latest"
+        type: string
+        default: latest
+  workflow_dispatch:
+    inputs:
+      version:
+        description: FFmpeg version, or "latest"
+        default: latest
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: FFmpeg (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: x86_64-pc-windows-msvc
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install meson ninja nasm pkgconf gnupg
+      - name: Build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build nasm pkg-config cmake gnupg zlib1g-dev \
+            ${{ contains(matrix.target, 'windows') && 'mingw-w64' || '' }}
+
+      - name: Resolve the FFmpeg version
+        id: version
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.version || 'latest' }}
+        run: |
+          if [ "$REQUESTED" = "latest" ]; then
+            version=$(curl -fsS https://ffmpeg.org/releases/ | grep -oE 'ffmpeg-[0-9]+\.[0-9]+(\.[0-9]+)?\.tar\.xz"' \
+              | sed -E 's/^ffmpeg-//; s/\.tar\.xz"$//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          else
+            version="$REQUESTED"
+          fi
+          echo "FFmpeg $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries
+          key: ffmpeg-${{ matrix.target }}-${{ steps.version.outputs.version }}-${{ hashFiles('scripts/build-ffmpeg.sh', 'licenses/ffmpeg/**') }}
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          FFMPEG_VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-ffmpeg.sh ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: apps/desktop/src-tauri/binaries
+          retention-days: 7

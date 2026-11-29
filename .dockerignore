@@ -1,0 +1,17 @@
+# Keep the Docker build context small: only the Rust workspace sources are needed.
+target/
+node_modules/
+apps/desktop/ui/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/icons/
+apps/desktop/src-tauri/Frameworks/
+apps/virtual-camera/
+obs-plugin/
+docker/models/
+docker/output/
+docker/work/
+**/*.onnx
+**/.DS_Store
+.git/
+.vscode/
+.idea/

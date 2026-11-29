@@ -1,0 +1,266 @@
+name: Release
+
+# Builds installers for every platform into a draft GitHub release, adds SHA256SUMS and the
+# updater manifest, and publishes the headless worker image to GHCR. Review the draft, then
+# publish it by hand.
+#
+# Optional secrets (each feature is skipped with a warning when absent):
+#   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY
+#   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID      → notarization
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD → updater artifacts
+# Repository variable:
+#   TAURI_UPDATER_PUBKEY                                          → updater public key
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-24.04
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag matches the workspace version
+        run: |
+          workspace=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)
+          test "v$workspace" = "$TAG" || { echo "tag $TAG does not match workspace version $workspace"; exit 1; }
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --generate-notes --title "VertiStage ${TAG#v}"
+          fi
+          echo "id=$(gh release view "$TAG" --json databaseId --jq .databaseId)" >> "$GITHUB_OUTPUT"
+
+  ffmpeg:
+    name: Bundled FFmpeg
+    needs: draft
+    uses: ./.github/workflows/ffmpeg.yml
+    with:
+      version: latest
+
+  desktop:
+    name: Desktop (${{ matrix.target }})
+    needs: [draft, ffmpeg]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libssl-dev libv4l-dev libudev-dev libclang-dev patchelf
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Syphon.framework (Metal toolchain + build)
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -downloadComponent MetalToolchain || echo "Metal toolchain already present"
+          scripts/build-syphon.sh
+      - name: ONNX Runtime for Intel macOS
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: scripts/fetch-onnxruntime-macos-x64.sh
+
+      - name: Bundled FFmpeg
+        uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: apps/desktop/src-tauri/binaries
+      - name: Restore executable bits
+        if: runner.os != 'Windows'
+        run: chmod +x apps/desktop/src-tauri/binaries/vertistage-*
+
+      - name: Apple signing credentials
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CERT" ]; then
+            echo "::warning::No Apple signing certificate configured: the macOS app is ad-hoc signed and not notarized."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE<<VERTISTAGE_EOF"; echo "$CERT"; echo "VERTISTAGE_EOF"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$IDENTITY"
+          } >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_ID" ]; then
+            { echo "APPLE_ID=$NOTARY_ID"; echo "APPLE_PASSWORD=$NOTARY_PASSWORD"; echo "APPLE_TEAM_ID=$TEAM_ID"; } >> "$GITHUB_ENV"
+          else
+            echo "::warning::APPLE_ID is not set: the macOS app is signed but not notarized."
+          fi
+
+      - name: Updater signing key
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: building without updater artifacts."
+            echo "UPDATER_ENABLED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          {
+            echo "TAURI_SIGNING_PRIVATE_KEY<<VERTISTAGE_EOF"; echo "$KEY"; echo "VERTISTAGE_EOF"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$KEY_PASSWORD"
+            echo "UPDATER_ENABLED=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Release configuration
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          REPOSITORY: ${{ github.repository }}
+          UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          node scripts/release-config.mjs > release-config.json
+          cat release-config.json
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.draft.outputs.release_id }}
+          tauriScript: pnpm tauri
+          args: --target ${{ matrix.target }} --config release-config.json
+          includeUpdaterJson: ${{ env.UPDATER_ENABLED == 'true' }}
+          updaterJsonPreferNsis: true
+
+  checksums:
+    name: SHA256SUMS
+    needs: [draft, desktop]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir assets && cd assets
+          gh release download "$TAG" --repo "$REPO"
+          rm -f SHA256SUMS
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --repo "$REPO" --clobber
+
+  worker-image:
+    name: Worker image (${{ matrix.platform }})
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/vertistage-worker" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/headless-worker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+      - name: Export digest
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: digests/*
+          retention-days: 1
+
+  worker-manifest:
+    name: Worker image manifest
+    needs: worker-image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the multi-arch tags
+        working-directory: digests
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/vertistage-worker"
+          version="${TAG#v}"
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            $(printf "$image@sha256:%s " *)
+          docker buildx imagetools inspect "$image:$version"
