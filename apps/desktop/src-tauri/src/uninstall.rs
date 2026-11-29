@@ -464,24 +464,37 @@ fn executable_on_path(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// An absolute path on the host OS: `/Users/x` stays as is on Unix, `C:\Users\x` on Windows.
+    fn absolute(path: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{}", path.replace('/', "\\")))
+        } else {
+            PathBuf::from(path)
+        }
+    }
+
     #[test]
     fn only_vertistage_locations_are_deletable() {
-        let home = Path::new("/Users/someone");
+        let home = absolute("/Users/someone");
         let ours = home.join("Library/Application Support/com.vertistage.studio");
-        assert!(deletable(&ours, Some(home)));
+        assert!(deletable(&ours, Some(home.as_path())));
         assert!(deletable(
             &home.join("Library/Preferences/com.vertistage.studio.plist"),
-            Some(home)
+            Some(home.as_path())
         ));
         for refused in [
-            Path::new("/"),
-            Path::new("/Users"),
-            home,
-            &home.join("Documents"),
-            &home.join("Library/Application Support"),
-            Path::new("relative/com.vertistage.studio"),
+            absolute("/"),
+            absolute("/Users"),
+            home.clone(),
+            home.join("Documents"),
+            home.join("Library/Application Support"),
+            PathBuf::from("relative/com.vertistage.studio"),
         ] {
-            assert!(!deletable(refused, Some(home)), "{}", refused.display());
+            assert!(
+                !deletable(&refused, Some(home.as_path())),
+                "{}",
+                refused.display()
+            );
         }
     }
 
