@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+
+  import { hasBackend, uiReady } from "./lib/api";
 
   import AboutModal from "./components/AboutModal.svelte";
   import BatchDrawer from "./components/BatchDrawer.svelte";
@@ -20,7 +22,16 @@
   import { studio } from "./lib/studio.svelte";
 
   onMount(() => {
-    void studio.init();
+    void (async () => {
+      await studio.init();
+      await tick();
+      // Two frames: the real layout has been laid out and painted before the window appears.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (hasBackend()) void uiReady().catch(() => undefined);
+        }),
+      );
+    })();
   });
 
   const pro = $derived(studio.mode === "pro");

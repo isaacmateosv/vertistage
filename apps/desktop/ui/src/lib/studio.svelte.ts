@@ -292,8 +292,9 @@ class Studio {
       return;
     }
     await this.listen();
+    // Status fills the model and hardware lists; wait briefly so the first frame is complete.
+    await Promise.race([this.refreshStatus(), new Promise((resolve) => setTimeout(resolve, 1500))]);
     this.ready = true;
-    void this.refreshStatus();
     void this.refreshDevices();
     void this.syncBatch();
     if (this.settings.autoUpdateCheck) void this.checkForUpdates(false);

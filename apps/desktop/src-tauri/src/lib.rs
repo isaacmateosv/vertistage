@@ -61,6 +61,14 @@ pub fn run() -> ExitCode {
                 system::UPDATER_ENABLED.store(true, Ordering::Relaxed);
             }
             tray::build(app.handle())?;
+            // The window starts hidden and the UI shows it once its first real frame is drawn
+            // (`ui_ready`), so the placeholder layout never flashes. Show it anyway if the UI
+            // never reports in.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(4));
+                show_main_window(&handle);
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -75,6 +83,7 @@ pub fn run() -> ExitCode {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ui_ready,
             system::get_app_info,
             system::get_status,
             system::get_settings,
@@ -172,6 +181,25 @@ fn shutdown<R: Runtime>(app: &AppHandle<R>) {
     // Cached downloads are only kept while unfinished batch items may still need them.
     if !unfinished && let Ok(cache) = state.cache() {
         let _ = cache.purge();
+    }
+}
+
+/// Called by the UI once its first real layout is painted.
+#[tauri::command]
+fn ui_ready<R: Runtime>(app: AppHandle<R>) {
+    show_main_window(&app);
+}
+
+/// Shows the main window if it is still hidden (startup only; never steals focus later).
+fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    if window.is_visible().unwrap_or(true) {
+        return;
+    }
+    if let Err(err) = window.show().and_then(|()| window.set_focus()) {
+        tracing::warn!(error = %err, "failed to show the main window");
     }
 }
 

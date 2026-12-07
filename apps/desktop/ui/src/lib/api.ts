@@ -60,6 +60,7 @@ export const readLicenses = () => invoke<LicenseTexts>("read_licenses");
 export const uninstallPlan = () => invoke<UninstallPlan>("uninstall_plan");
 export const uninstall = (options: UninstallOptions) => invoke<void>("uninstall", { options });
 export const installResolver = () => invoke<string>("install_resolver");
+export const uiReady = () => invoke<void>("ui_ready");
 export const importModel = (path: string) => invoke<string>("import_model", { path });
 export const modelCatalog = () => invoke<CatalogModel[]>("model_catalog");
 export const downloadModel = (id: string) => invoke<string>("download_model", { id });
