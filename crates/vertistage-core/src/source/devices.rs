@@ -34,7 +34,7 @@ impl CaptureDevice {
     /// The FFmpeg input for `ffmpeg:` devices.
     pub fn ffmpeg_input(
         &self,
-        fps: Option<u32>,
+        fps: Option<f64>,
         size: Option<crate::geometry::Size>,
     ) -> Option<MediaInput> {
         let rest = self.id.strip_prefix("ffmpeg:")?;
@@ -163,6 +163,12 @@ pub fn parse_avfoundation(text: &str) -> Vec<CaptureDevice> {
             continue;
         };
         if index.parse::<u32>().is_ok() && !name.starts_with("Capture screen") {
+            // FFmpeg 8+ appends `  [uid:…]`; without stripping it the native twin of the
+            // same camera is not recognised and every device is listed twice.
+            let name = match name.rsplit_once("[uid:") {
+                Some((base, uid)) if uid.trim_end().ends_with(']') => base,
+                _ => name,
+            };
             devices.push(CaptureDevice {
                 id: format!("ffmpeg:avfoundation:{index}"),
                 name: name.trim().to_owned(),
@@ -236,9 +242,19 @@ mod tests {
             ["FaceTime HD Camera", "EOS Webcam Utility", "iPhone Camera"]
         );
         assert_eq!(devices[1].id, "ffmpeg:avfoundation:1");
-        let input = devices[1].ffmpeg_input(Some(30), None).unwrap();
+        // FFmpeg 8+ listing format.
+        let with_uid = parse_avfoundation(
+            "[AVFoundation indev @ 0x78] AVFoundation video devices:
+[AVFoundation indev @ 0x78] [0] Webcam Plus  [uid:E33667AA-5460-4E95-B74D-C236198C2B3F]
+[AVFoundation indev @ 0x78] [1] Capture screen 0
+[AVFoundation indev @ 0x78] AVFoundation audio devices:",
+        );
+        assert_eq!(with_uid.len(), 1);
+        assert_eq!(with_uid[0].name, "Webcam Plus");
+        assert_eq!(with_uid[0].id, "ffmpeg:avfoundation:0");
+        let input = devices[1].ffmpeg_input(Some(30.0), None).unwrap();
         assert!(
-            matches!(input, MediaInput::Device(DeviceInput { demuxer: "avfoundation", ref device, framerate: Some(30), .. }) if device == "1")
+            matches!(input, MediaInput::Device(DeviceInput { demuxer: "avfoundation", ref device, framerate: Some(fps), .. }) if device == "1" && fps == 30.0)
         );
     }
 

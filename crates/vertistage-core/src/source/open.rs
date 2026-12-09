@@ -6,7 +6,9 @@ use super::devices::{CaptureDevice, DeviceBackend};
 use super::{FrameSource, SourceError, SourceOpener, SourceSpec};
 use crate::frame::Frame;
 use crate::geometry::Size;
-use crate::media::ffmpeg::{FfmpegReader, FfmpegTools, MediaInput, ReaderOptions};
+use crate::media::ffmpeg::{
+    FfmpegReader, FfmpegTools, MediaInput, ReaderOptions, choose_avfoundation_mode,
+};
 use crate::media::url::MediaUrl;
 use crate::media::ytdlp::{YtDlp, format_expression};
 use crate::media::{ClipRange, MediaError};
@@ -75,7 +77,17 @@ fn ffmpeg_source(
     looped: bool,
 ) -> Result<FfmpegSource, SourceError> {
     let info = tools.probe(input)?;
-    let reader = FfmpegReader::spawn(tools, input, info.size(), info.fps, &options)?;
+    let size = options.decode_size(info.size());
+    if size != info.size() {
+        tracing::info!(
+            source_width = info.size().width,
+            source_height = info.size().height,
+            width = size.width,
+            height = size.height,
+            "downscaling the source for live processing"
+        );
+    }
+    let reader = FfmpegReader::spawn(tools, input, size, info.fps, &options)?;
     let looping = looped.then(|| Loop {
         tools: tools.clone(),
         input: input.clone(),
@@ -173,6 +185,9 @@ pub fn open_source(
     }
 }
 
+/// Default decode height for live cameras.
+const LIVE_CAMERA_HEIGHT: u32 = 1080;
+
 fn open_camera(
     device: &str,
     width: Option<u32>,
@@ -181,24 +196,69 @@ fn open_camera(
     tools: FfmpegTools,
 ) -> Result<SourceOpener, SourceError> {
     if let Some(index) = device.strip_prefix("native:") {
-        return open_native(index.to_owned(), width, height, fps);
+        return open_native(index.to_owned(), width, height, fps, tools);
     }
-    let size = width.zip(height).map(|(w, h)| Size::new(w, h));
-    let capture = CaptureDevice {
-        id: device.to_owned(),
-        name: device.to_owned(),
-        backend: DeviceBackend::Ffmpeg,
-    };
-    let input = capture
-        .ffmpeg_input(fps.or(Some(30)), size)
+    let input = ffmpeg_device_input(device, width, height, fps)
         .ok_or_else(|| SourceError::DeviceNotFound(device.to_owned()))?;
+    Ok(Box::new(move || device_source(&tools, &input, height)))
+}
+
+/// The FFmpeg input for an `ffmpeg:<demuxer>:<device>` id (30 fps unless asked otherwise).
+fn ffmpeg_device_input(
+    id: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<u32>,
+) -> Option<MediaInput> {
+    let size = width.zip(height).map(|(w, h)| Size::new(w, h));
+    CaptureDevice {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        backend: DeviceBackend::Ffmpeg,
+    }
+    .ffmpeg_input(Some(fps.map_or(30.0, f64::from)), size)
+}
+
+/// Opens an FFmpeg capture device. AVFoundation refuses any size or rate the device does not
+/// list (a 60-only virtual camera rejects 30 fps), so on macOS the request is first matched
+/// against the modes the device reports.
+///
+/// Frames are decoded at most 1080 lines tall (or the height the user picked): a 9:16 crop
+/// never needs more, and 4K raw RGB would starve the live pipeline.
+fn device_source(
+    tools: &FfmpegTools,
+    input: &MediaInput,
+    requested_height: Option<u32>,
+) -> Result<Box<dyn FrameSource>, SourceError> {
+    let mut input = input.clone();
+    if let MediaInput::Device(device) = &mut input
+        && device.demuxer == "avfoundation"
+    {
+        let modes = tools.avfoundation_modes(&device.device);
+        if let Some((size, fps)) = choose_avfoundation_mode(&modes, device.size, device.framerate) {
+            if device.size != Some(size) || device.framerate != Some(fps) {
+                tracing::info!(
+                    device = %device.device,
+                    width = size.width,
+                    height = size.height,
+                    fps,
+                    "using a capture mode the device supports"
+                );
+            }
+            device.size = Some(size);
+            device.framerate = Some(fps);
+        }
+    }
     let options = ReaderOptions {
         low_latency: true,
+        max_height: Some(
+            requested_height
+                .unwrap_or(LIVE_CAMERA_HEIGHT)
+                .max(LIVE_CAMERA_HEIGHT),
+        ),
         ..ReaderOptions::default()
     };
-    Ok(Box::new(move || {
-        reader_source(&tools, &input, options.clone(), false)
-    }))
+    reader_source(tools, &input, options, false)
 }
 
 #[cfg(feature = "camera")]
@@ -207,11 +267,51 @@ fn open_native(
     width: Option<u32>,
     height: Option<u32>,
     fps: Option<u32>,
+    tools: FfmpegTools,
 ) -> Result<SourceOpener, SourceError> {
     Ok(Box::new(move || {
-        let camera = super::camera::CameraSource::open(&index, width, height, fps)?;
-        Ok(Box::new(camera) as Box<dyn FrameSource>)
+        match super::camera::CameraSource::open(&index, width, height, fps) {
+            Ok(camera) => Ok(Box::new(camera) as Box<dyn FrameSource>),
+            // Permission refusals are permanent: FFmpeg would be refused too.
+            Err(err) if err.is_permanent() => Err(err),
+            Err(err) => {
+                // nokhwa only decodes a few pixel formats; virtual cameras that send only
+                // H.264 (avc1) or BGRA have no format it accepts. FFmpeg reads them all.
+                let Some(input) = native_fallback_input(&index, width, height, fps) else {
+                    return Err(err);
+                };
+                tracing::warn!(
+                    error = %err,
+                    input = %input.describe(),
+                    "native capture cannot open this camera; reading it through FFmpeg"
+                );
+                device_source(&tools, &input, height)
+            }
+        }
     }))
+}
+
+/// The FFmpeg device that is the same camera as native `index`, found by name.
+#[cfg(feature = "camera")]
+fn native_fallback_input(
+    index: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<u32>,
+) -> Option<MediaInput> {
+    let name = super::camera::camera_name(index)?;
+    let id = if cfg!(target_os = "macos") {
+        // avfoundation reads `video:audio`; a ':' in the name would be misparsed.
+        if name.contains(':') {
+            return None;
+        }
+        format!("ffmpeg:avfoundation:{name}")
+    } else if cfg!(target_os = "windows") {
+        format!("ffmpeg:dshow:video={name}")
+    } else {
+        return None;
+    };
+    ffmpeg_device_input(&id, width, height, fps)
 }
 
 #[cfg(not(feature = "camera"))]
@@ -220,6 +320,7 @@ fn open_native(
     _width: Option<u32>,
     _height: Option<u32>,
     _fps: Option<u32>,
+    _tools: FfmpegTools,
 ) -> Result<SourceOpener, SourceError> {
     Err(SourceError::Unsupported(String::from(
         "this build has no native camera support; pick an FFmpeg device instead",

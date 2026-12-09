@@ -241,7 +241,10 @@
   function captureMessage(status: CaptureStatus | null): string | null {
     switch (status?.state) {
       case "connecting":
-        return "Connecting to the source…";
+        // The first camera start waits on the macOS permission prompt, which is easy to miss.
+        return studio.tab === "camera"
+          ? "Connecting to the camera… If macOS asks for camera access, click Allow."
+          : "Connecting to the source…";
       case "warmingUp":
         return "Waiting for the first real frame…";
       case "reconnecting":

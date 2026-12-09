@@ -42,8 +42,75 @@ pub enum MediaInput {
 pub struct DeviceInput {
     pub demuxer: &'static str,
     pub device: String,
-    pub framerate: Option<u32>,
+    /// Fractional rates matter: AVFoundation only accepts a rate inside a mode's range
+    /// (±0.01), so a 29.97-only or 60-only device rejects `30`.
+    pub framerate: Option<f64>,
     pub size: Option<Size>,
+}
+
+/// One capture mode an AVFoundation device reports: a size and its frame-rate range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AvfMode {
+    pub size: Size,
+    pub min_fps: f64,
+    pub max_fps: f64,
+}
+
+impl AvfMode {
+    fn accepts(&self, fps: f64) -> bool {
+        fps >= self.min_fps - 0.01 && fps <= self.max_fps + 0.01
+    }
+}
+
+/// Parses the `Supported modes:` list FFmpeg's avfoundation demuxer prints when a requested
+/// mode does not exist, e.g. `[in#0 @ 0x…]   1920x1080@[60.000000 60.000000]fps`.
+pub fn parse_avfoundation_modes(text: &str) -> Vec<AvfMode> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_end();
+            let body = line.strip_suffix("]fps")?;
+            let (head, rates) = body.rsplit_once("@[")?;
+            let dims = head.rsplit(char::is_whitespace).next()?;
+            let (w, h) = dims.split_once('x')?;
+            let (min, max) = rates.split_once(' ')?;
+            Some(AvfMode {
+                size: Size::new(w.parse().ok()?, h.parse().ok()?),
+                min_fps: min.trim().parse().ok()?,
+                max_fps: max.trim().parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// Picks the mode to open: the requested size when the device has it, else the largest size
+/// that supports the rate, else the largest size; at the requested rate when that size
+/// supports it, else the closest rate it does (30 when none was asked for). `None` when the
+/// device reported no modes.
+pub fn choose_avfoundation_mode(
+    modes: &[AvfMode],
+    size: Option<Size>,
+    fps: Option<f64>,
+) -> Option<(Size, f64)> {
+    let want_fps = fps.unwrap_or(30.0);
+    let area = |m: &&AvfMode| u64::from(m.size.width) * u64::from(m.size.height);
+    let target = size
+        .filter(|s| modes.iter().any(|m| m.size == *s))
+        .or_else(|| {
+            modes
+                .iter()
+                .filter(|m| m.accepts(want_fps))
+                .max_by_key(area)
+                .map(|m| m.size)
+        })
+        .or_else(|| modes.iter().max_by_key(area).map(|m| m.size))?;
+    let candidates = modes.iter().filter(|m| m.size == target);
+    if let Some(mode) = candidates.clone().find(|m| m.accepts(want_fps)) {
+        return Some((mode.size, want_fps));
+    }
+    candidates
+        .map(|m| want_fps.clamp(m.min_fps, m.max_fps))
+        .min_by(|a, b| (a - want_fps).abs().total_cmp(&(b - want_fps).abs()))
+        .map(|rate| (target, rate))
 }
 
 impl MediaInput {
@@ -114,7 +181,7 @@ impl MediaInput {
             Self::Device(device) => {
                 push(args, ["-f", device.demuxer]);
                 if let Some(fps) = device.framerate {
-                    args.extend(["-framerate".into(), fps.to_string().into()]);
+                    args.extend(["-framerate".into(), format!("{fps}").into()]);
                 }
                 if let Some(size) = device.size {
                     args.extend([
@@ -404,6 +471,25 @@ impl FfmpegTools {
         with_tls_env(Command::new(&self.ffmpeg))
     }
 
+    /// The capture modes of an AVFoundation device (index or name). Asking for an impossible
+    /// size makes FFmpeg list the real ones without starting a capture. Empty when the device
+    /// cannot be reached or FFmpeg printed no list.
+    pub fn avfoundation_modes(&self, device: &str) -> Vec<AvfMode> {
+        let mut command = self.ffmpeg_command();
+        command
+            .args(["-hide_banner", "-f", "avfoundation", "-video_size", "1x1"])
+            .arg("-i")
+            .arg(device)
+            .args(["-frames:v", "1", "-f", "null", "-"]);
+        match run_with_timeout(&mut command, "ffmpeg", QUICK_TIMEOUT) {
+            Ok(output) => parse_avfoundation_modes(&String::from_utf8_lossy(&output.stderr)),
+            Err(err) => {
+                tracing::debug!(error = %err, "avfoundation mode listing failed");
+                Vec::new()
+            }
+        }
+    }
+
     /// A `Command` for ffprobe with the environment it needs.
     pub fn ffprobe_command(&self) -> Command {
         with_tls_env(Command::new(&self.ffprobe))
@@ -660,6 +746,25 @@ pub struct ReaderOptions {
     /// Let FFmpeg use hardware decoding.
     pub hwaccel: bool,
     pub format: PixelFormat,
+    /// Downscale taller sources to this height (aspect kept) inside FFmpeg. Live cameras use
+    /// it: an iPhone relaying 4K would otherwise push ~750 MB/s of raw RGB through the pipe.
+    pub max_height: Option<u32>,
+}
+
+impl ReaderOptions {
+    /// The frame size to decode `source` at, honouring [`Self::max_height`].
+    pub fn decode_size(&self, source: Size) -> Size {
+        match self.max_height {
+            Some(max) if source.height > max && source.height > 0 => {
+                let width = u64::from(source.width) * u64::from(max) / u64::from(source.height);
+                Size::new(
+                    floor_even(u32::try_from(width).unwrap_or(u32::MAX)).max(2),
+                    floor_even(max).max(2),
+                )
+            }
+            _ => source,
+        }
+    }
 }
 
 impl Default for ReaderOptions {
@@ -671,6 +776,7 @@ impl Default for ReaderOptions {
             constant_fps: None,
             hwaccel: false,
             format: PixelFormat::Rgb8,
+            max_height: None,
         }
     }
 }
@@ -1114,6 +1220,93 @@ fn partial_path(output: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Real output for a webcam app's virtual camera that only offers 1080p60 H.264.
+    const AVF_MODES_60_ONLY: &str = "\
+[in#0 @ 0x7b0b410000] Selected video size (1x1) is not supported by the device.
+[in#0 @ 0x7b0b410000] Supported modes:
+[in#0 @ 0x7b0b410000]   1920x1080@[60.000000 60.000000]fps
+[in#0 @ 0x7b0a810000] Error opening input: Input/output error";
+
+    #[test]
+    fn caps_decode_height() {
+        let capped = ReaderOptions {
+            max_height: Some(1080),
+            ..ReaderOptions::default()
+        };
+        assert_eq!(
+            capped.decode_size(Size::new(3840, 2160)),
+            Size::new(1920, 1080)
+        );
+        assert_eq!(
+            capped.decode_size(Size::new(1280, 720)),
+            Size::new(1280, 720)
+        );
+        // Portrait 4K keeps its aspect and even dimensions.
+        assert_eq!(
+            capped.decode_size(Size::new(2160, 3840)),
+            Size::new(606, 1080)
+        );
+        assert_eq!(
+            ReaderOptions::default().decode_size(Size::new(3840, 2160)),
+            Size::new(3840, 2160)
+        );
+    }
+
+    #[test]
+    fn parses_avfoundation_modes() {
+        let modes = parse_avfoundation_modes(AVF_MODES_60_ONLY);
+        assert_eq!(
+            modes,
+            vec![AvfMode {
+                size: Size::new(1920, 1080),
+                min_fps: 60.0,
+                max_fps: 60.0
+            }]
+        );
+        assert!(parse_avfoundation_modes("no list here").is_empty());
+    }
+
+    #[test]
+    fn chooses_a_mode_the_device_supports() {
+        let only_60 = parse_avfoundation_modes(AVF_MODES_60_ONLY);
+        // Nothing asked for, or an unsupported 30 fps: the device's 60 fps mode.
+        assert_eq!(
+            choose_avfoundation_mode(&only_60, None, None),
+            Some((Size::new(1920, 1080), 60.0))
+        );
+        assert_eq!(
+            choose_avfoundation_mode(&only_60, Some(Size::new(1280, 720)), Some(30.0)),
+            Some((Size::new(1920, 1080), 60.0))
+        );
+        let webcam = [
+            AvfMode {
+                size: Size::new(1280, 720),
+                min_fps: 1.0,
+                max_fps: 30.0,
+            },
+            AvfMode {
+                size: Size::new(1920, 1080),
+                min_fps: 29.97,
+                max_fps: 29.97,
+            },
+        ];
+        assert_eq!(
+            choose_avfoundation_mode(&webcam, Some(Size::new(1280, 720)), Some(25.0)),
+            Some((Size::new(1280, 720), 25.0))
+        );
+        // No size asked for: the largest one that already runs at 30 fps.
+        assert_eq!(
+            choose_avfoundation_mode(&webcam, None, None),
+            Some((Size::new(1280, 720), 30.0))
+        );
+        // 1080p only runs at 29.97, so 30 becomes 29.97.
+        assert_eq!(
+            choose_avfoundation_mode(&webcam, Some(Size::new(1920, 1080)), Some(30.0)),
+            Some((Size::new(1920, 1080), 29.97))
+        );
+        assert_eq!(choose_avfoundation_mode(&[], None, Some(30.0)), None);
+    }
 
     fn tools() -> Option<FfmpegTools> {
         match FfmpegTools::locate(&[]) {

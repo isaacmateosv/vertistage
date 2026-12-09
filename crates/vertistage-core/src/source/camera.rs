@@ -33,6 +33,15 @@ pub fn list_cameras() -> Result<Vec<CaptureDevice>, SourceError> {
         .collect())
 }
 
+/// The name of native camera `index` (as in its `native:<index>` id), if it is connected.
+pub fn camera_name(index: &str) -> Option<String> {
+    let cameras = query(ApiBackend::Auto).ok()?;
+    cameras
+        .iter()
+        .find(|info| info.index().as_string() == index)
+        .map(|info| info.human_name())
+}
+
 /// Asks the OS for camera access (shows the macOS permission prompt; immediate elsewhere).
 pub fn request_permission(on_complete: impl Fn(bool) + Send + Sync + 'static) {
     nokhwa::nokhwa_initialize(on_complete);
@@ -58,8 +67,11 @@ fn ensure_camera_access() -> Result<(), SourceError> {
             "camera access is off for VertiStage: allow it in System Settings → Privacy & \
              Security → Camera, then start again",
         ))),
-        Err(_) => Err(SourceError::Camera(String::from(
-            "the camera permission prompt was not answered",
+        // Also permanent: FFmpeg would wait on the same prompt, and retrying in a loop only
+        // stacks prompts. The user answers it and presses Start again.
+        Err(_) => Err(SourceError::Unsupported(String::from(
+            "macOS is still waiting for camera permission: click Allow in the prompt (or turn \
+             VertiStage on in System Settings → Privacy & Security → Camera), then start again",
         ))),
     }
 }
