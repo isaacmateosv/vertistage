@@ -476,6 +476,8 @@ export interface AppInfo {
   build: BuildInfo;
   os: string;
   arch: string;
+  /** Intel build running on Apple Silicon through Rosetta 2. */
+  translated: boolean;
   cpu: string;
   tauriVersion: string;
   webviewVersion: string | null;

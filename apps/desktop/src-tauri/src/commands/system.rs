@@ -29,6 +29,8 @@ pub struct AppInfo {
     pub build: BuildInfo,
     pub os: &'static str,
     pub arch: &'static str,
+    /// True when an Intel build runs on Apple Silicon through Rosetta 2.
+    pub translated: bool,
     pub cpu: String,
     pub tauri_version: &'static str,
     pub webview_version: Option<String>,
@@ -59,6 +61,22 @@ fn cpu_name() -> String {
         .unwrap_or_else(|| String::from(std::env::consts::ARCH))
 }
 
+/// Whether this process is an x86_64 binary translated by Rosetta 2.
+fn rosetta_translated() -> bool {
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        std::process::Command::new("sysctl")
+            .args(["-n", "sysctl.proc_translated"])
+            .output()
+            .ok()
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    {
+        false
+    }
+}
+
 #[tauri::command]
 pub fn get_app_info<R: Runtime>(app: AppHandle<R>) -> AppInfo {
     AppInfo {
@@ -66,6 +84,7 @@ pub fn get_app_info<R: Runtime>(app: AppHandle<R>) -> AppInfo {
         build: BUILD_INFO,
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
+        translated: rosetta_translated(),
         cpu: cpu_name(),
         tauri_version: tauri::VERSION,
         webview_version: tauri::webview_version().ok(),

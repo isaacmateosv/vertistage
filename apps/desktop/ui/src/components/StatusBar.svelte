@@ -49,7 +49,15 @@
       <span>·</span>
       <span class="text-zone-red">→ {outputs}</span>
     {/if}
-    <span class="ml-auto">{studio.info.os}/{studio.info.arch}</span>
+    <span
+      class="ml-auto"
+      class:text-led-amber={studio.info.translated}
+      title={studio.info.translated
+        ? "This is the Intel build running through Rosetta. Install the Apple Silicon (aarch64) build for full speed and Neural Engine acceleration."
+        : undefined}
+    >
+      {studio.info.os}/{studio.info.arch}{studio.info.translated ? " (Rosetta)" : ""}
+    </span>
   {:else}
     <span class="led led-amber"></span>
     <span>Connecting to the engine…</span>

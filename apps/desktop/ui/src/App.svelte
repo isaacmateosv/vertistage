@@ -49,10 +49,21 @@
     </div>
   {/if}
 
+  {#if studio.info?.translated}
+    <div
+      class="border-b border-led-amber/50 bg-led-amber/10 px-4 py-2 text-sm text-studio-100"
+      role="status"
+    >
+      This is the Intel version of VertiStage running through Rosetta, which is slower and skips the
+      Apple Neural Engine. Download <b>VertiStage_…_aarch64.dmg</b> from the releases page and replace
+      this copy.
+    </div>
+  {/if}
+
   <div class="flex min-h-0 flex-1">
     {#if !studio.sourceCollapsed}
       <aside
-        class="flex w-[300px] shrink-0 flex-col overflow-y-auto border-r border-studio-700 bg-studio-900"
+        class="flex w-[300px] shrink-0 flex-col overflow-y-auto border-r border-studio-700 bg-studio-900 *:shrink-0"
       >
         <SourcePanel />
         <PresetPicker />
